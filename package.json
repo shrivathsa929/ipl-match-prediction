@@ -1,0 +1,22 @@
+{
+  "name": "ipl-match-prediction-game",
+  "version": "1.0.0",
+  "description": "Full-stack IPL Match Prediction Game Web Application with Virtual Points and Automated IST Toss Deadlines",
+  "private": true,
+  "scripts": {
+    "server": "node server/server.js",
+    "client": "npm --prefix client run dev",
+    "build": "npm --prefix client run build",
+    "test:cron": "node -e \"require('./server/cron/tossDeadlineCron').checkTossDeadlines()\""
+  },
+  "keywords": [
+    "ipl",
+    "cricket",
+    "prediction-game",
+    "supabase",
+    "react",
+    "express"
+  ],
+  "author": "Antigravity",
+  "license": "ISC"
+}
