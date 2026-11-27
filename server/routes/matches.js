@@ -9,6 +9,13 @@ const {
   seedSeasonFixtures,
   advanceToSeason
 } = require('../services/seasonService');
+const {
+  resolveMatchWithWinner,
+  autoSyncLiveMatchStatusFromInternet,
+  getMemoryDelayReason,
+  setMemoryDelayReason,
+  getSyncStatus
+} = require('../services/matchResultService');
 
 /**
  * GET /api/matches/teams
@@ -19,6 +26,35 @@ router.get('/teams', (req, res) => {
     success: true,
     teams: REAL_IPL_TEAMS
   });
+});
+
+/**
+ * GET /api/matches/sync-live-status
+ * Returns real-time autonomous sync telemetry (ESPN Cricinfo live monitor, weather delays, toss status)
+ */
+router.get('/sync-live-status', (req, res) => {
+  res.json({
+    success: true,
+    ...getSyncStatus()
+  });
+});
+
+/**
+ * POST /api/matches/sync-live-status (Admin or user trigger)
+ * Triggers an immediate autonomous internet match synchronization
+ */
+router.post('/sync-live-status', async (req, res) => {
+  try {
+    const result = await autoSyncLiveMatchStatusFromInternet();
+    res.json({
+      success: true,
+      message: 'Autonomous internet match sync completed successfully',
+      result,
+      telemetry: getSyncStatus()
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message || 'Sync failed' });
+  }
 });
 
 /**
@@ -162,6 +198,7 @@ router.get('/', async (req, res) => {
       return {
         ...m,
         id: matchId,
+        delay_reason: m.delay_reason || getMemoryDelayReason(m.id) || getMemoryDelayReason(matchId) || null,
         season: m.season || activeSeason,
         min_prediction_points: minPoints,
         max_prediction_points: maxPoints,
@@ -251,6 +288,7 @@ router.get('/:id', async (req, res) => {
     res.json({
       match: {
         ...match,
+        delay_reason: match.delay_reason || getMemoryDelayReason(id) || null,
         is_toss_passed: isTossPassed,
         is_locked_pending_today: isLockedPendingToday,
         lock_reason: isLockedPendingToday ? "Opens after today's match is completed" : null,
@@ -386,8 +424,6 @@ router.put('/:id', requireAdmin, async (req, res) => {
   }
 });
 
-const { resolveMatchWithWinner } = require('../services/matchResultService');
-
 /**
  * POST /api/matches/:id/resolve (Admin only)
  * Mark match completed and resolve predictions (both standard bets and power cards)
@@ -440,6 +476,7 @@ router.post('/:id/delay-toss', requireAdmin, async (req, res) => {
     }
 
     const reason = delay_reason || `Toss delayed due to weather / rain (+${delay_minutes || ''}m)`;
+    setMemoryDelayReason(id, reason);
 
     // Update match with new toss time, keep status UPCOMING, enable predictions
     const updatePayload = {

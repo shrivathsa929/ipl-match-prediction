@@ -1,10 +1,11 @@
 const cron = require('node-cron');
 const { supabaseAdmin } = require('../supabaseClient');
-const { autoCheckAndResolveFromInternet } = require('../services/matchResultService');
+const { autoSyncLiveMatchStatusFromInternet } = require('../services/matchResultService');
 const { checkAndAutoAdvanceSeason } = require('../services/seasonService');
 
 /**
- * Checks for matches whose toss deadline has passed and processes missed prediction point deductions
+ * Checks for matches whose toss deadline has passed and processes missed prediction point deductions.
+ * Only executes if match status is UPCOMING and toss_time_utc <= now.
  */
 const checkTossDeadlines = async () => {
   try {
@@ -55,47 +56,60 @@ const checkTossDeadlines = async () => {
 };
 
 /**
- * Checks in-progress matches on the internet to detect completed match winners,
- * and checks for season conclusion to automatically roll over to next year (2027 -> 2028 -> 2029...)
+ * Fully Autonomous 30-Second Online Sync Cycle:
+ * 1. Checks internet feeds (ESPN Cricinfo live scores & match JSONs, CricketData) for:
+ *    - Weather / rain delays (auto-reschedules toss time, keeps predictions open, refunds premature missed penalties)
+ *    - Real toss occurrence (locks predictions immediately, runs missed predictions deduction)
+ *    - Match completion (auto-credits 2x payouts and settles power cards)
+ * 2. Enforces scheduled toss deadlines for matches that have passed without weather delays
  */
-const checkInternetMatchResults = async () => {
+const runAutonomousSyncCycle = async () => {
   try {
-    const result = await autoCheckAndResolveFromInternet();
-    if (result?.resolved > 0) {
-      console.log(`[RESULT CRON] Auto-resolved ${result.resolved} match(es) from internet results!`);
-    }
+    // 1. First run autonomous internet match synchronization
+    await autoSyncLiveMatchStatusFromInternet();
 
-    // Check if season concluded and auto-advance
-    await checkAndAutoAdvanceSeason();
+    // 2. Then evaluate toss deadlines
+    await checkTossDeadlines();
   } catch (err) {
-    console.error('[RESULT CRON] Error in internet match result check:', err.message);
+    console.error('[AUTONOMOUS CRON] Error in sync cycle:', err.message);
   }
 };
 
 /**
- * Start the cron scheduler
+ * Checks for season conclusion to automatically roll over to next year (2027 -> 2028 -> 2029...)
+ */
+const checkSeasonProgression = async () => {
+  try {
+    await checkAndAutoAdvanceSeason();
+  } catch (err) {
+    console.error('[SEASON CRON] Error checking season rollover:', err.message);
+  }
+};
+
+/**
+ * Start the autonomous cron scheduler
  */
 const startTossDeadlineCron = () => {
-  console.log('[TOSS CRON] Starting Toss Deadline Monitor (Frequency: every 30 seconds)...');
-  console.log('[RESULT CRON] Starting Internet Winner Match Result & Multi-Season Monitor (Frequency: every 60 seconds)...');
+  console.log('[AUTONOMOUS CRON] Starting 100% Hands-Off Internet Match & Weather Sync (Every 30 seconds)...');
+  console.log('[SEASON CRON] Starting Multi-Season Progression Monitor (Every 60 seconds)...');
 
-  // Run toss deadline check every 30 seconds
+  // Run autonomous sync and toss deadline monitor every 30 seconds
   cron.schedule('*/30 * * * * *', () => {
-    checkTossDeadlines();
+    runAutonomousSyncCycle();
   });
 
-  // Run internet match result & season rollover check every 60 seconds
+  // Run season rollover check every 60 seconds
   cron.schedule('*/60 * * * * *', () => {
-    checkInternetMatchResults();
+    checkSeasonProgression();
   });
 
   // Run immediately on boot
-  checkTossDeadlines();
-  checkInternetMatchResults();
+  runAutonomousSyncCycle();
+  checkSeasonProgression();
 };
 
 module.exports = {
   startTossDeadlineCron,
   checkTossDeadlines,
-  checkInternetMatchResults
+  runAutonomousSyncCycle
 };

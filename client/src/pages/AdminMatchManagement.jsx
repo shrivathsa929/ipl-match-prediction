@@ -15,7 +15,9 @@ import {
   PlayCircle,
   XCircle,
   HelpCircle,
-  CloudRain
+  CloudRain,
+  Zap,
+  RefreshCw
 } from 'lucide-react';
 
 export const AdminMatchManagement = () => {
@@ -24,6 +26,7 @@ export const AdminMatchManagement = () => {
   const [loading, setLoading] = useState(true);
   const [statusMsg, setStatusMsg] = useState(null);
   const [errorMsg, setErrorMsg] = useState(null);
+  const [syncTelemetry, setSyncTelemetry] = useState(null);
 
   // Modal states
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
@@ -128,8 +131,42 @@ export const AdminMatchManagement = () => {
     }
   };
 
+  const fetchSyncStatus = async () => {
+    try {
+      const res = await fetch('/api/matches/sync-live-status');
+      if (res.ok) {
+        const data = await res.json();
+        setSyncTelemetry(data);
+      }
+    } catch {}
+  };
+
+  const handleTriggerLiveSync = async () => {
+    setActionLoading(true);
+    setStatusMsg(null);
+    setErrorMsg(null);
+    try {
+      const res = await fetch('/api/matches/sync-live-status', { method: 'POST' });
+      const data = await res.json();
+      if (res.ok) {
+        setSyncTelemetry(data.telemetry);
+        setStatusMsg(`⚡ Online Live Sync Complete: Checked matches on ESPNcricinfo & Live Match Centers. (Delays: ${data.result?.delaysHandled || 0}, Tosses: ${data.result?.tossesHandled || 0}, Resolved: ${data.result?.matchesResolved || 0})`);
+        await fetchMatches();
+      } else {
+        setErrorMsg(data.error || 'Failed to trigger online sync');
+      }
+    } catch (err) {
+      setErrorMsg(err.message || 'Error communicating with sync service');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
   useEffect(() => {
     fetchMatches();
+    fetchSyncStatus();
+    const interval = setInterval(fetchSyncStatus, 15000);
+    return () => clearInterval(interval);
   }, []);
 
   const openAddModal = () => {
@@ -359,6 +396,42 @@ export const AdminMatchManagement = () => {
           <span>{errorMsg}</span>
         </div>
       )}
+
+      {/* 100% Autonomous Hands-off Banner */}
+      <div className="p-4 sm:p-5 rounded-2xl bg-gradient-to-r from-emerald-950/60 via-slate-900 to-sky-950/50 border border-emerald-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="flex items-start gap-3">
+          <div className="w-10 h-10 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center shrink-0 mt-0.5">
+            <Zap className="w-5 h-5 text-emerald-400" />
+          </div>
+          <div>
+            <div className="flex items-center gap-2">
+              <h4 className="font-bold text-white text-sm">100% Autonomous Internet Sync Active</h4>
+              <span className="inline-block w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span>
+            </div>
+            <p className="text-slate-400 text-xs mt-1">
+              <strong>Admin monitoring is NOT required.</strong> The server autonomously polls ESPNcricinfo &amp; Live Match Centers every 30 seconds:
+              weather delays are automatically rescheduled, toss locks are applied when the real toss takes place, and winner payouts are auto-distributed.
+            </p>
+            {syncTelemetry && (
+              <div className="flex flex-wrap items-center gap-3 mt-2 text-[11px] text-slate-400 font-mono">
+                <span>Last checked: {new Date(syncTelemetry.last_checked_at).toLocaleTimeString()}</span>
+                <span>• Checked matches: {syncTelemetry.matches_checked || 0}</span>
+                <span>• Sources: {syncTelemetry.sources?.join(', ')}</span>
+              </div>
+            )}
+          </div>
+        </div>
+
+        <button
+          onClick={handleTriggerLiveSync}
+          disabled={actionLoading}
+          className="px-3.5 py-2.5 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-300 font-bold text-xs flex items-center gap-2 transition-all shrink-0 active:scale-95 disabled:opacity-50"
+          title="Query ESPNcricinfo and cricket feeds now"
+        >
+          <RefreshCw className={`w-3.5 h-3.5 ${actionLoading ? 'animate-spin' : ''}`} />
+          <span>Check Online Now</span>
+        </button>
+      </div>
 
       {/* Matches List */}
       <div className="rounded-3xl bg-slate-900/80 border border-slate-800 overflow-hidden shadow-xl">

@@ -125,6 +125,9 @@ export const UserDashboard = () => {
 
   useEffect(() => {
     loadDashboardData();
+    // Auto-poll dashboard data every 20s for live match delays, toss updates, and balance payouts
+    const interval = setInterval(loadDashboardData, 20000);
+    return () => clearInterval(interval);
   }, [user]);
 
   const handleManualRefresh = async () => {

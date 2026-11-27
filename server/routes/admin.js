@@ -2,7 +2,7 @@ const express = require('express');
 const router = express.Router();
 const { supabaseAdmin } = require('../supabaseClient');
 const { requireAuth, requireAdmin } = require('../middleware/auth');
-const { checkTossDeadlines } = require('../cron/tossDeadlineCron');
+const { checkTossDeadlines, runAutonomousSyncCycle } = require('../cron/tossDeadlineCron');
 
 /**
  * POST /api/admin/claim-role
@@ -556,12 +556,12 @@ router.get('/transactions', requireAdmin, async (req, res) => {
 
 /**
  * POST /api/admin/trigger-toss-check
- * Manually trigger the toss deadline check immediately
+ * Manually trigger the autonomous internet sync & toss deadline check immediately
  */
 router.post('/trigger-toss-check', requireAdmin, async (req, res) => {
   try {
-    await checkTossDeadlines();
-    res.json({ success: true, message: 'Toss deadline check triggered successfully' });
+    await runAutonomousSyncCycle();
+    res.json({ success: true, message: 'Autonomous internet match sync & toss deadline check executed successfully' });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

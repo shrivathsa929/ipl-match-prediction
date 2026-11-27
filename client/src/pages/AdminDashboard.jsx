@@ -126,7 +126,7 @@ export const AdminDashboard = () => {
             COMMAND DASHBOARD
           </h1>
           <p className="text-slate-400 text-sm mt-1">
-            Real-time control over user balances, match fixtures, toss deadlines, and audit integrity
+            Real-time control over user balances, 100% autonomous internet match sync, toss deadlines, and audit integrity
           </p>
         </div>
 
@@ -135,9 +135,10 @@ export const AdminDashboard = () => {
             onClick={handleForceTossCheck}
             disabled={runningCron}
             className="px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-black text-xs font-bold flex items-center gap-2 transition-all shadow-lg shadow-amber-500/20 active:scale-95 disabled:opacity-50"
+            title="Runs autonomous internet sync cycle: checks weather delays, real toss locks, and match completions"
           >
-            <PlayCircle className="w-4 h-4" />
-            <span>{runningCron ? 'Checking Deadlines...' : 'Run Toss Deadline Check'}</span>
+            <Zap className="w-4 h-4" />
+            <span>{runningCron ? 'Syncing Online...' : 'Run Autonomous Online Sync'}</span>
           </button>
         </div>
       </div>

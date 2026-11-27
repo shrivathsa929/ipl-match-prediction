@@ -69,6 +69,9 @@ export const MatchesPage = () => {
 
   useEffect(() => {
     fetchMatchesAndPredictions();
+    // Auto-poll matches every 15s to instantly receive real-time weather delays, toss updates, and winners
+    const interval = setInterval(fetchMatchesAndPredictions, 15000);
+    return () => clearInterval(interval);
   }, [user]);
 
   const handleRefresh = async () => {
