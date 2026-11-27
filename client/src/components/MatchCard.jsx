@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Calendar, MapPin, Clock, Coins, CheckCircle, AlertTriangle, ChevronRight, Trophy, Share2, Lock } from 'lucide-react';
+import { Calendar, MapPin, Clock, Coins, CheckCircle, AlertTriangle, ChevronRight, Trophy, Share2, Lock, Edit3 } from 'lucide-react';
 import CountdownTimer from './CountdownTimer';
 import PredictionModal from './PredictionModal';
 import { getTeamInfo } from '../utils/teams';
@@ -241,13 +241,23 @@ export function MatchCard({ match, userPrediction, onPredict, onPredictionSucces
       {/* Action CTA */}
       <div>
         {userPred && userPred.status !== 'MISSED' ? (
-          <button
-            disabled
-            className="w-full py-2 px-3 rounded-lg bg-slate-800 text-slate-400 font-bold text-xs border border-slate-700/60 flex items-center justify-center gap-1.5 cursor-not-allowed"
-          >
-            <CheckCircle className="w-3.5 h-3.5 text-emerald-400" />
-            <span>Prediction Locked</span>
-          </button>
+          isClosed ? (
+            <button
+              disabled
+              className="w-full py-2 px-3 rounded-lg bg-slate-800 text-slate-400 font-bold text-xs border border-slate-700/60 flex items-center justify-center gap-1.5 cursor-not-allowed"
+            >
+              <CheckCircle className="w-3.5 h-3.5 text-emerald-400" />
+              <span>Prediction Locked (Toss Passed)</span>
+            </button>
+          ) : (
+            <button
+              onClick={handlePredictClick}
+              className="w-full py-2.5 px-3 rounded-lg font-black text-xs bg-slate-800/90 hover:bg-slate-700 text-amber-400 border border-amber-500/50 hover:border-amber-400 shadow-md active:scale-[0.98] transition-all flex items-center justify-center gap-1.5"
+            >
+              <Edit3 className="w-3.5 h-3.5 text-amber-400" />
+              <span>Change Pick / Edit Prediction</span>
+            </button>
+          )
         ) : isLockedPendingToday ? (
           <button
             disabled
@@ -279,6 +289,7 @@ export function MatchCard({ match, userPrediction, onPredict, onPredictionSucces
       {modalOpen && (
         <PredictionModal
           match={match}
+          existingPrediction={userPred}
           onClose={() => setModalOpen(false)}
           onSuccess={(res) => {
             if (onPredictionSuccess) onPredictionSuccess(match.id, res);

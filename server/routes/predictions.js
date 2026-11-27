@@ -73,16 +73,21 @@ router.post('/', requireAuth, async (req, res) => {
     }
 
     // 3. Check for existing prediction on this match
+    // If prediction exists and toss has not occurred, allow updating prediction before toss deadline!
     const { data: existingPred } = await supabaseAdmin
       .from('predictions')
-      .select('id')
+      .select('*')
       .eq('user_id', userId)
       .eq('match_id', match_id)
       .single();
 
-    if (existingPred) {
-      return res.status(400).json({ error: 'You have already submitted a prediction for this match' });
+    if (existingPred && existingPred.status !== 'PENDING') {
+      return res.status(400).json({ error: 'This prediction is already concluded and cannot be edited.' });
     }
+
+    const isUpdating = Boolean(existingPred && existingPred.status === 'PENDING');
+    const oldIsCard = isUpdating ? (existingPred.is_card === true || existingPred.points === 0) : false;
+    const oldPoints = (isUpdating && !oldIsCard) ? parseInt(existingPred.points || 0) : 0;
 
     // 4. Fetch user balance
     const { data: userBal, error: balError } = await supabaseAdmin
@@ -124,45 +129,70 @@ router.post('/', requireAuth, async (req, res) => {
         }
       }
 
-      // 2. Count cards already used by this user
+      // 2. Count cards already used by this user on OTHER matches
       const { data: userPreds } = await supabaseAdmin
         .from('predictions')
-        .select('id, points')
+        .select('id, points, is_card, match_id')
         .eq('user_id', userId);
 
       let cardsUsed = 0;
       for (const p of (userPreds || [])) {
+        if (isUpdating && p.id === existingPred.id) continue; // Exclude current match being updated
         if (p.points === 0 || p.points === '0' || p.is_card === true) {
           cardsUsed++;
         }
       }
 
-      const { data: cardTxs } = await supabaseAdmin
-        .from('balance_transactions')
-        .select('id')
-        .eq('user_id', userId)
-        .eq('transaction_type', 'POWER_CARD_PLACED');
-
-      if (cardTxs && cardTxs.length > cardsUsed) {
-        cardsUsed = cardTxs.length;
-      }
-
-      // Check if user has exceeded available cards
       if (cardsUsed >= totalCardsAllowed) {
         return res.status(400).json({
           error: `You have already used all your available Power Cards (${cardsUsed}/${totalCardsAllowed}). Card option is disabled.`
         });
       }
 
-      if (userBal.balance <= 0) {
+      // If updating from points to card, refund previously committed stake
+      let newBalance = userBal.balance;
+      if (isUpdating && oldPoints > 0) {
+        newBalance = userBal.balance + oldPoints;
+        await supabaseAdmin
+          .from('user_balances')
+          .update({ balance: newBalance, updated_at: new Date().toISOString() })
+          .eq('user_id', userId);
+
+        await supabaseAdmin.from('balance_transactions').insert([{
+          user_id: userId,
+          amount: oldPoints,
+          balance_before: userBal.balance,
+          balance_after: newBalance,
+          transaction_type: 'PREDICTION_REFUND',
+          match_id,
+          description: `Refunded ${oldPoints} pts (Switched to Power Card on ${predicted_team})`
+        }]);
+      }
+
+      if (newBalance <= 0) {
         return res.status(400).json({
           error: 'You need a positive virtual points balance to use a Power Card.'
         });
       }
 
-      // Insert Card prediction (no points deducted upfront)
       let newPred;
-      try {
+      if (isUpdating) {
+        const { data: updated, error: upErr } = await supabaseAdmin
+          .from('predictions')
+          .update({
+            predicted_team,
+            points: 0,
+            is_card: true,
+            status: 'PENDING',
+            submitted_at: new Date().toISOString()
+          })
+          .eq('id', existingPred.id)
+          .select()
+          .single();
+
+        if (upErr) throw upErr;
+        newPred = updated;
+      } else {
         const { data: ins, error: insErr } = await supabaseAdmin
           .from('predictions')
           .insert([{
@@ -179,45 +209,31 @@ router.post('/', requireAuth, async (req, res) => {
 
         if (insErr) throw insErr;
         newPred = ins;
-      } catch (err) {
-        // Fallback without is_card column if column not yet added
-        const { data: insFallback, error: fallbackErr } = await supabaseAdmin
-          .from('predictions')
-          .insert([{
-            user_id: userId,
-            match_id,
-            predicted_team,
-            points: 0,
-            status: 'PENDING',
-            submitted_at: new Date().toISOString()
-          }])
-          .select()
-          .single();
-
-        if (fallbackErr) throw fallbackErr;
-        newPred = insFallback;
       }
 
       // Record transaction
       await supabaseAdmin.from('balance_transactions').insert([{
         user_id: userId,
         amount: 0,
-        balance_before: userBal.balance,
-        balance_after: userBal.balance,
+        balance_before: newBalance,
+        balance_after: newBalance,
         transaction_type: 'POWER_CARD_PLACED',
         match_id,
-        description: `🃏 Power Card played on ${predicted_team} (Win: Double balance, Loss: Deduct half balance)`
+        description: `🃏 Power Card locked on ${predicted_team} (Win: Double balance, Loss: Deduct half balance)`
       }]);
 
-      return res.status(201).json({
+      return res.status(isUpdating ? 200 : 201).json({
         success: true,
+        updated: isUpdating,
         is_card: true,
         cards_used: cardsUsed + 1,
         total_cards_allowed: totalCardsAllowed,
         cards_remaining: Math.max(0, totalCardsAllowed - (cardsUsed + 1)),
-        message: `🃏 Power Card locked on ${predicted_team}! If won, your balance doubles. If lost, half will be deducted.`,
+        message: isUpdating
+          ? `🃏 Power Card prediction updated to ${predicted_team}!`
+          : `🃏 Power Card locked on ${predicted_team}! If won, your balance doubles. If lost, half will be deducted.`,
         prediction: newPred,
-        new_balance: userBal.balance
+        new_balance: newBalance
       });
     }
 
@@ -250,22 +266,53 @@ router.post('/', requireAuth, async (req, res) => {
       return res.status(400).json({ error: `Maximum prediction amount is ${maxAllowed} points` });
     }
 
-    if (userBal.balance < predictionPoints) {
+    const availableBalance = isUpdating ? (userBal.balance + oldPoints) : userBal.balance;
+    if (availableBalance < predictionPoints) {
       return res.status(400).json({
-        error: `Insufficient virtual points. You have ${userBal.balance} points, but entered ${predictionPoints} points.`
+        error: `Insufficient virtual points. You have ${userBal.balance} available (+ ${oldPoints} from your current prediction = ${availableBalance} total).`
       });
     }
 
-    // Deduct stake from balance
-    const newBalance = userBal.balance - predictionPoints;
+    const netDifference = isUpdating ? (predictionPoints - oldPoints) : predictionPoints;
+    const newBalance = userBal.balance - netDifference;
 
-    await supabaseAdmin
-      .from('user_balances')
-      .update({ balance: newBalance, updated_at: new Date().toISOString() })
-      .eq('user_id', userId);
+    if (netDifference !== 0) {
+      await supabaseAdmin
+        .from('user_balances')
+        .update({ balance: newBalance, updated_at: new Date().toISOString() })
+        .eq('user_id', userId);
+    }
 
     let newPred;
-    try {
+    if (isUpdating) {
+      const { data: updated, error: upErr } = await supabaseAdmin
+        .from('predictions')
+        .update({
+          predicted_team,
+          points: predictionPoints,
+          is_card: false,
+          status: 'PENDING',
+          submitted_at: new Date().toISOString()
+        })
+        .eq('id', existingPred.id)
+        .select()
+        .single();
+
+      if (upErr) throw upErr;
+      newPred = updated;
+
+      if (netDifference !== 0) {
+        await supabaseAdmin.from('balance_transactions').insert([{
+          user_id: userId,
+          amount: -netDifference,
+          balance_before: userBal.balance,
+          balance_after: newBalance,
+          transaction_type: 'PREDICTION_UPDATED',
+          match_id,
+          description: `Updated prediction on ${predicted_team} (${oldPoints} pts -> ${predictionPoints} pts)`
+        }]);
+      }
+    } else {
       const { data: ins, error: predInsertError } = await supabaseAdmin
         .from('predictions')
         .insert([{
@@ -282,42 +329,26 @@ router.post('/', requireAuth, async (req, res) => {
 
       if (predInsertError) throw predInsertError;
       newPred = ins;
-    } catch (err) {
-      const { data: insFallback, error: fallbackErr } = await supabaseAdmin
-        .from('predictions')
-        .insert([{
-          user_id: userId,
-          match_id,
-          predicted_team,
-          points: predictionPoints,
-          status: 'PENDING',
-          submitted_at: new Date().toISOString()
-        }])
-        .select()
-        .single();
 
-      if (fallbackErr) {
-        await supabaseAdmin.from('user_balances').update({ balance: userBal.balance }).eq('user_id', userId);
-        throw fallbackErr;
-      }
-      newPred = insFallback;
+      // Record ledger transaction
+      await supabaseAdmin.from('balance_transactions').insert([{
+        user_id: userId,
+        amount: -predictionPoints,
+        balance_before: userBal.balance,
+        balance_after: newBalance,
+        transaction_type: 'PREDICTION_PLACED',
+        match_id,
+        description: `Prediction placed on ${predicted_team} for ${predictionPoints} points`
+      }]);
     }
 
-    // Record ledger transaction
-    await supabaseAdmin.from('balance_transactions').insert([{
-      user_id: userId,
-      amount: -predictionPoints,
-      balance_before: userBal.balance,
-      balance_after: newBalance,
-      transaction_type: 'PREDICTION_PLACED',
-      match_id,
-      description: `Prediction placed on ${predicted_team} for ${predictionPoints} points`
-    }]);
-
-    res.status(201).json({
+    res.status(isUpdating ? 200 : 201).json({
       success: true,
+      updated: isUpdating,
       is_card: false,
-      message: 'Prediction successfully submitted',
+      message: isUpdating
+        ? `Prediction updated to ${predicted_team} for ${predictionPoints} points!`
+        : `Prediction placed on ${predicted_team} for ${predictionPoints} points!`,
       prediction: newPred,
       new_balance: newBalance
     });

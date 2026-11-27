@@ -5,8 +5,12 @@ import { formatTossTime } from '../utils/time';
 import { useAuth } from '../context/AuthContext';
 import { supabase } from '../lib/supabase';
 
-export function PredictionModal({ match, onClose, onSuccess }) {
+export function PredictionModal({ match, existingPrediction, onClose, onSuccess }) {
   const { balance, cardsData, refreshBalance } = useAuth();
+
+  const existing = existingPrediction || match.user_prediction;
+  const isEditing = Boolean(existing && existing.status !== 'MISSED');
+  const existingPoints = (!existing?.is_card && existing?.points) ? parseInt(existing.points) : 0;
 
   const team1Name = match.team1 || match.team_a || 'Team 1';
   const team2Name = match.team2 || match.team_b || 'Team 2';
@@ -22,12 +26,13 @@ export function PredictionModal({ match, onClose, onSuccess }) {
   const totalCards = cardsData?.total_cards_allowed ?? 2;
   const cardsUsed = cardsData?.cards_used ?? 0;
   const cardsRemaining = cardsData?.cards_remaining ?? Math.max(0, totalCards - cardsUsed);
-  const isCardDisabled = cardsRemaining <= 0;
+  // If user previously used card on this match, allow them to keep or change it
+  const isCardDisabled = cardsRemaining <= 0 && (!existing?.is_card);
 
   // Betting mode: 'POINTS' or 'CARD'
-  const [betMode, setBetMode] = useState('POINTS'); // 'POINTS' | 'CARD'
-  const [selectedTeam, setSelectedTeam] = useState('');
-  const [points, setPoints] = useState(minPoints);
+  const [betMode, setBetMode] = useState(existing?.is_card ? 'CARD' : 'POINTS');
+  const [selectedTeam, setSelectedTeam] = useState(existing?.predicted_team || '');
+  const [points, setPoints] = useState(existingPoints > 0 ? existingPoints : minPoints);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
@@ -64,7 +69,7 @@ export function PredictionModal({ match, onClose, onSuccess }) {
         setError(`You have already used all your available Power Cards (${cardsUsed}/${totalCards}).`);
         return;
       }
-      if (balance <= 0) {
+      if (balance <= 0 && !existing?.is_card) {
         setError('You need a positive virtual points balance to play a Power Card.');
         return;
       }
@@ -86,8 +91,10 @@ export function PredictionModal({ match, onClose, onSuccess }) {
         return;
       }
 
-      if (numPoints > balance) {
-        setError(`Insufficient balance. You currently have ${balance.toLocaleString('en-IN')} points.`);
+      // If editing, available balance includes points from currently active prediction
+      const effectiveBalance = isEditing ? (balance + existingPoints) : balance;
+      if (numPoints > effectiveBalance) {
+        setError(`Insufficient balance. You currently have ${balance.toLocaleString('en-IN')} available (+ ${existingPoints.toLocaleString('en-IN')} from your current pick = ${effectiveBalance.toLocaleString('en-IN')} max).`);
         return;
       }
     }
@@ -139,11 +146,18 @@ export function PredictionModal({ match, onClose, onSuccess }) {
           <div className="flex items-center gap-2">
             <Trophy className="w-5 h-5 text-amber-400" />
             <div>
-              <h3 className="font-display text-sm font-black text-white uppercase tracking-wider">
-                LOCK PREDICTION {match.match_number ? `• MATCH #${match.match_number}` : ''}
-              </h3>
+              <div className="flex items-center gap-1.5">
+                <h3 className="font-display text-sm font-black text-white uppercase tracking-wider">
+                  {isEditing ? 'CHANGE PREDICTION' : 'LOCK PREDICTION'} {match.match_number ? `• MATCH #${match.match_number}` : ''}
+                </h3>
+                {isEditing && (
+                  <span className="px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300 text-[9px] font-bold border border-amber-500/30">
+                    EDITING
+                  </span>
+                )}
+              </div>
               <p className="text-[10px] text-slate-400">
-                Toss: {formatTossTime(match.toss_time_utc)} IST
+                Toss: {formatTossTime(match.toss_time_utc)} IST • Open until toss
               </p>
             </div>
           </div>
@@ -157,6 +171,15 @@ export function PredictionModal({ match, onClose, onSuccess }) {
 
         {/* Content Body */}
         <form onSubmit={handleSubmit} className="p-4 space-y-4 overflow-y-auto flex-1">
+          {isEditing && (
+            <div className="p-2.5 bg-amber-500/10 border border-amber-500/20 rounded-xl flex items-center justify-between text-xs">
+              <span className="text-[11px] text-slate-400">Current pick:</span>
+              <span className="font-bold text-amber-300 text-xs flex items-center gap-1">
+                {existing.predicted_team} ({existing.is_card ? '🃏 POWER CARD' : `${existingPoints} pts`})
+              </span>
+            </div>
+          )}
+
           {match.is_locked_pending_today && (
             <div className="p-3 bg-amber-500/10 border border-amber-500/30 rounded-xl flex items-center gap-2.5 text-xs text-amber-300">
               <Lock className="w-4 h-4 shrink-0 text-amber-400" />
@@ -440,13 +463,15 @@ export function PredictionModal({ match, onClose, onSuccess }) {
               {loading ? (
                 <>
                   <div className="w-3.5 h-3.5 border-2 border-current border-t-transparent rounded-full animate-spin" />
-                  <span>Locking...</span>
+                  <span>Saving...</span>
                 </>
               ) : match.is_locked_pending_today ? (
                 <span className="flex items-center gap-1">
                   <Lock className="w-3.5 h-3.5 text-amber-400" />
                   Locked Until Today Ends
                 </span>
+              ) : isEditing ? (
+                <span>Update Prediction ✨</span>
               ) : betMode === 'CARD' ? (
                 <span>Lock In Power Card 🃏</span>
               ) : (
