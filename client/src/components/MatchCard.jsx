@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Calendar, MapPin, Clock, Coins, CheckCircle, AlertTriangle, ChevronRight, Trophy, Share2, Lock, Edit3 } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { Calendar, MapPin, Clock, Coins, CheckCircle, AlertTriangle, ChevronRight, Trophy, Share2, Lock, Edit3, CloudRain } from 'lucide-react';
 import CountdownTimer from './CountdownTimer';
 import PredictionModal from './PredictionModal';
 import { getTeamInfo } from '../utils/teams';
@@ -12,6 +12,11 @@ export function MatchCard({ match, userPrediction, onPredict, onPredictionSucces
   const navigate = useNavigate();
   const [modalOpen, setModalOpen] = useState(false);
   const [tossExpired, setTossExpired] = useState(isPastToss(match.toss_time_utc));
+
+  // Dynamically update tossExpired if match toss time changes (e.g. weather delay)
+  useEffect(() => {
+    setTossExpired(isPastToss(match.toss_time_utc));
+  }, [match.toss_time_utc]);
 
   const team1Name = match.team1 || match.team_a || 'Team 1';
   const team2Name = match.team2 || match.team_b || 'Team 2';
@@ -68,6 +73,13 @@ export function MatchCard({ match, userPrediction, onPredict, onPredictionSucces
 
         {/* Toss Countdown or Status Badge & Share Icon */}
         <div className="flex items-center gap-2">
+          {match.delay_reason && match.status === 'UPCOMING' && (
+            <span className="px-2 py-0.5 rounded-md bg-sky-950/70 text-sky-300 border border-sky-700/60 font-bold text-[10px] flex items-center gap-1 animate-pulse">
+              <CloudRain className="w-3 h-3 text-sky-400" />
+              DELAYED
+            </span>
+          )}
+
           {match.status === 'COMPLETED' ? (
             <span className="px-2 py-0.5 rounded-md bg-emerald-950/60 text-emerald-400 border border-emerald-800/60 font-bold text-[10px] flex items-center gap-1">
               <Trophy className="w-3 h-3" />
@@ -178,6 +190,24 @@ export function MatchCard({ match, userPrediction, onPredict, onPredictionSucces
           <span>{minPoints} - {maxPoints} pts</span>
         </div>
       </div>
+
+      {/* Weather Delay Notice if delayed */}
+      {match.delay_reason && match.status === 'UPCOMING' && (
+        <div className="mb-3 p-2.5 bg-sky-950/40 border border-sky-500/40 rounded-xl flex items-center justify-between text-xs text-sky-300 shadow-sm">
+          <div className="flex items-center gap-2">
+            <div className="w-6 h-6 rounded-md bg-sky-500/10 border border-sky-500/30 flex items-center justify-center shrink-0">
+              <CloudRain className="w-3.5 h-3.5 text-sky-400 animate-pulse" />
+            </div>
+            <div>
+              <strong className="text-sky-300 text-xs block font-bold">Toss Delayed (Weather)</strong>
+              <span className="text-slate-400 text-[10px] block">{match.delay_reason}</span>
+            </div>
+          </div>
+          <span className="px-2 py-0.5 rounded bg-sky-500/10 text-sky-300 text-[9px] font-mono font-bold border border-sky-500/30">
+            {formatTossTime(match.toss_time_utc)}
+          </span>
+        </div>
+      )}
 
       {/* User's Prediction Status (If exists) */}
       {userPred ? (

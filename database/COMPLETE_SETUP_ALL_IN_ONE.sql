@@ -87,9 +87,13 @@ CREATE TABLE public.matches (
     min_prediction INT,
     max_prediction INT,
     predictions_enabled BOOLEAN DEFAULT TRUE,
+    delay_reason TEXT,
     created_at TIMESTAMPTZ DEFAULT NOW(),
     updated_at TIMESTAMPTZ DEFAULT NOW()
 );
+
+-- Ensure delay_reason column exists on existing matches table
+ALTER TABLE public.matches ADD COLUMN IF NOT EXISTS delay_reason TEXT;
 
 -- 5. Match Predictions Table
 CREATE TABLE public.predictions (

@@ -14,7 +14,8 @@ import {
   MapPin,
   PlayCircle,
   XCircle,
-  HelpCircle
+  HelpCircle,
+  CloudRain
 } from 'lucide-react';
 
 export const AdminMatchManagement = () => {
@@ -28,6 +29,9 @@ export const AdminMatchManagement = () => {
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [editingMatch, setEditingMatch] = useState(null);
   const [resolvingMatch, setResolvingMatch] = useState(null);
+  const [delayingMatch, setDelayingMatch] = useState(null);
+  const [delayMinutes, setDelayMinutes] = useState(30);
+  const [delayReason, setDelayReason] = useState('Toss delayed due to rain / wet outfield');
   const [actionLoading, setActionLoading] = useState(false);
 
   // Add / Edit form state
@@ -250,6 +254,43 @@ export const AdminMatchManagement = () => {
     }
   };
 
+  const handleApplyWeatherDelay = async (e) => {
+    if (e) e.preventDefault();
+    if (!delayingMatch) return;
+
+    setActionLoading(true);
+    setStatusMsg(null);
+    setErrorMsg(null);
+
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      const token = session?.access_token;
+
+      const res = await fetch(`/api/matches/${delayingMatch.id}/delay-toss`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {})
+        },
+        body: JSON.stringify({
+          delay_minutes: parseInt(delayMinutes, 10),
+          delay_reason: delayReason
+        })
+      });
+
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to delay toss time');
+
+      setStatusMsg(data.message || 'Toss time rescheduled successfully! Predictions re-opened.');
+      setDelayingMatch(null);
+      await fetchMatches();
+    } catch (err) {
+      setErrorMsg(err.message || 'Failed to apply weather delay');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
   return (
     <div className="space-y-8 pb-12">
       {/* Header */}
@@ -411,6 +452,21 @@ export const AdminMatchManagement = () => {
                   </div>
 
                   <div className="flex items-center gap-2 self-start md:self-center">
+                    {!isCompleted && (
+                      <button
+                        onClick={() => {
+                          setDelayingMatch(m);
+                          setDelayMinutes(30);
+                          setDelayReason('Toss delayed due to rain / wet outfield');
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-500/40 text-sky-400 text-xs font-bold flex items-center gap-1 transition-all"
+                        title="Delay or reschedule toss time due to weather conditions"
+                      >
+                        <CloudRain className="w-3.5 h-3.5" />
+                        <span>Weather Delay</span>
+                      </button>
+                    )}
+
                     {!isCompleted && (
                       <button
                         onClick={() => {
@@ -668,6 +724,106 @@ export const AdminMatchManagement = () => {
                   className="flex-1 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black text-xs font-bold transition-all disabled:opacity-50"
                 >
                   {actionLoading ? 'Distributing Payouts...' : 'Confirm Winner & Payout'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Weather Delay Modal */}
+      {delayingMatch && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
+          <div className="max-w-md w-full rounded-3xl bg-slate-900 border border-slate-800 p-6 shadow-2xl animate-fade-in">
+            <div className="flex items-center gap-2.5 mb-2">
+              <div className="w-10 h-10 rounded-2xl bg-sky-500/10 border border-sky-500/30 flex items-center justify-center">
+                <CloudRain className="w-5 h-5 text-sky-400" />
+              </div>
+              <div>
+                <h3 className="text-lg font-bold text-white font-display">
+                  WEATHER DELAY / RESCHEDULE TOSS
+                </h3>
+                <p className="text-xs text-slate-400">
+                  {delayingMatch.team_a || delayingMatch.team1} vs {delayingMatch.team_b || delayingMatch.team2}
+                </p>
+              </div>
+            </div>
+
+            <div className="text-xs text-slate-300 mb-4 bg-slate-800/60 p-2.5 rounded-xl border border-slate-700/60">
+              Current Toss: <strong className="text-amber-400">{formatToISTDate(delayingMatch.toss_time_utc)} at {formatToISTTime(delayingMatch.toss_time_utc)} IST</strong>
+            </div>
+
+            <form onSubmit={handleApplyWeatherDelay} className="space-y-4">
+              <div>
+                <label className="text-xs font-bold text-slate-300 block mb-1.5">
+                  Quick Delay Duration
+                </label>
+                <div className="grid grid-cols-4 gap-2">
+                  {[15, 30, 45, 60].map((mins) => (
+                    <button
+                      key={mins}
+                      type="button"
+                      onClick={() => setDelayMinutes(mins)}
+                      className={`py-2 rounded-xl text-xs font-bold transition-all border ${
+                        Number(delayMinutes) === mins
+                          ? 'bg-sky-500 text-black border-sky-400 shadow-md shadow-sky-500/20'
+                          : 'bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700'
+                      }`}
+                    >
+                      +{mins}m
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <label className="text-xs font-bold text-slate-300 block mb-1">
+                  Delay Minutes (or enter custom)
+                </label>
+                <input
+                  type="number"
+                  min="1"
+                  max="360"
+                  value={delayMinutes}
+                  onChange={(e) => setDelayMinutes(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-white text-xs font-mono focus:outline-none focus:border-sky-500"
+                  required
+                />
+              </div>
+
+              <div>
+                <label className="text-xs font-bold text-slate-300 block mb-1">
+                  Delay Reason (Shown to Users on Match Card)
+                </label>
+                <input
+                  type="text"
+                  value={delayReason}
+                  onChange={(e) => setDelayReason(e.target.value)}
+                  placeholder="e.g. Toss delayed due to rain / wet outfield"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-white text-xs focus:outline-none focus:border-sky-500"
+                  required
+                />
+              </div>
+
+              <div className="p-2.5 rounded-xl bg-sky-950/40 border border-sky-500/30 text-[11px] text-sky-300 leading-relaxed">
+                🌧️ Predictions will immediately re-open for all users until the new delayed toss time. Any premature missed penalties will be automatically reversed.
+              </div>
+
+              <div className="flex items-center gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setDelayingMatch(null)}
+                  className="flex-1 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold transition-all"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={actionLoading}
+                  className="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-sky-500 to-blue-600 hover:from-sky-400 hover:to-blue-500 text-black font-black text-xs shadow-lg shadow-sky-500/25 transition-all flex items-center justify-center gap-1.5"
+                >
+                  <CloudRain className="w-4 h-4 text-black" />
+                  <span>{actionLoading ? 'Updating...' : 'Apply Weather Delay'}</span>
                 </button>
               </div>
             </form>

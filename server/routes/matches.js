@@ -409,4 +409,142 @@ router.post('/:id/resolve', requireAdmin, async (req, res) => {
   }
 });
 
+/**
+ * POST /api/matches/:id/delay-toss (Admin only)
+ * Reschedules or delays toss time due to weather (rain, wet outfield, inspection).
+ * Re-opens predictions and reverses any premature "MISSED" penalties if toss was delayed!
+ */
+router.post('/:id/delay-toss', requireAdmin, async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { delay_minutes, new_toss_time_utc, delay_reason } = req.body;
+
+    const { data: currentMatch, error: fetchErr } = await supabaseAdmin
+      .from('matches')
+      .select('*')
+      .eq('id', id)
+      .single();
+
+    if (fetchErr || !currentMatch) {
+      return res.status(404).json({ error: 'Match not found' });
+    }
+
+    let updatedTossUtc;
+    if (new_toss_time_utc) {
+      updatedTossUtc = new Date(new_toss_time_utc).toISOString();
+    } else if (delay_minutes) {
+      const currentToss = new Date(currentMatch.toss_time_utc);
+      updatedTossUtc = new Date(currentToss.getTime() + parseInt(delay_minutes, 10) * 60 * 1000).toISOString();
+    } else {
+      return res.status(400).json({ error: 'Please provide either new_toss_time_utc or delay_minutes' });
+    }
+
+    const reason = delay_reason || `Toss delayed due to weather / rain (+${delay_minutes || ''}m)`;
+
+    // Update match with new toss time, keep status UPCOMING, enable predictions
+    const updatePayload = {
+      toss_time_utc: updatedTossUtc,
+      match_date: new Date(updatedTossUtc).toISOString().split('T')[0],
+      status: 'UPCOMING',
+      predictions_enabled: true,
+      updated_at: new Date().toISOString()
+    };
+
+    let updatedMatch;
+    try {
+      const { data: mData, error: mErr } = await supabaseAdmin
+        .from('matches')
+        .update({
+          ...updatePayload,
+          delay_reason: reason
+        })
+        .eq('id', id)
+        .select()
+        .single();
+
+      if (mErr) throw mErr;
+      updatedMatch = mData;
+    } catch {
+      // Fallback without delay_reason column if not yet present in schema
+      const { data: mDataFallback, error: fbErr } = await supabaseAdmin
+        .from('matches')
+        .update(updatePayload)
+        .eq('id', id)
+        .select()
+        .single();
+
+      if (fbErr) throw fbErr;
+      updatedMatch = mDataFallback;
+    }
+
+    // If match was previously closed or missed penalties were applied, reverse premature MISSED penalties
+    const { data: missedPreds } = await supabaseAdmin
+      .from('predictions')
+      .select('id, user_id, points')
+      .eq('match_id', id)
+      .eq('status', 'MISSED');
+
+    let restoredCount = 0;
+    if (missedPreds && missedPreds.length > 0) {
+      for (const pred of missedPreds) {
+        const refundAmount = pred.points || 50;
+        const { data: ub } = await supabaseAdmin
+          .from('user_balances')
+          .select('balance')
+          .eq('user_id', pred.user_id)
+          .single();
+
+        if (ub) {
+          const newBal = ub.balance + refundAmount;
+          await supabaseAdmin.from('user_balances').update({ balance: newBal }).eq('user_id', pred.user_id);
+          await supabaseAdmin.from('balance_transactions').insert([{
+            user_id: pred.user_id,
+            amount: refundAmount,
+            balance_before: ub.balance,
+            balance_after: newBal,
+            transaction_type: 'PENALTY_REFUND',
+            match_id: id,
+            description: `Reversed missed prediction penalty of ${refundAmount} pts (Toss delayed due to weather)`
+          }]);
+        }
+        await supabaseAdmin.from('predictions').delete().eq('id', pred.id);
+        restoredCount++;
+      }
+    }
+
+    // Log admin audit
+    await supabaseAdmin.from('admin_audit_logs').insert([{
+      admin_id: req.user.id,
+      action: 'DELAY_TOSS_TIME',
+      details: {
+        match_id: id,
+        previous_toss: currentMatch.toss_time_utc,
+        new_toss: updatedTossUtc,
+        reason,
+        restored_penalties: restoredCount
+      }
+    }]);
+
+    const istFormatted = new Date(updatedTossUtc).toLocaleString('en-IN', {
+      timeZone: 'Asia/Kolkata',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true
+    });
+
+    res.json({
+      success: true,
+      match: updatedMatch,
+      new_toss_time_utc: updatedTossUtc,
+      new_toss_time_ist: istFormatted,
+      delay_reason: reason,
+      restored_penalties: restoredCount,
+      message: `Toss time rescheduled to ${istFormatted} IST (${reason}). Predictions re-opened!`
+    });
+  } catch (err) {
+    console.error('Error delaying toss time:', err);
+    res.status(500).json({ error: err.message || 'Failed to delay toss time' });
+  }
+});
+
 module.exports = router;
